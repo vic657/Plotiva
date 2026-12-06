@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    font-family: "Inter", "Segoe UI", sans-serif;
+    color-scheme: light;
+    text-rendering: optimizeLegibility;
+  }
+
+  :focus-visible {
+    outline: 2px solid #7da84a;
+    outline-offset: 4px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+}
+
+.hero-surface {
+  background: radial-gradient(ellipse at 80% 15%, #254534 0%, #11261d 44%, #0e1e18 74%);
+}
+
+.floor-plan {
+  background-color: #0f2119;
+  background-image:
+    linear-gradient(#d5f3cb0c 1px, transparent 1px),
+    linear-gradient(90deg, #d5f3cb0c 1px, transparent 1px);
+  background-size: 16px 16px;
+}
