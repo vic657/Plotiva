@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'paths' => ['api/*', 'sanctum/csrf-cookie', 'login', 'logout'],
+    'paths' => ['api/*', 'sanctum/csrf-cookie', 'login', 'logout', 'tenant-invitations/accept'],
     'allowed_methods' => ['*'],
     'allowed_origins' => array_filter([env('FRONTEND_URL')]),
     'allowed_origins_patterns' => [],

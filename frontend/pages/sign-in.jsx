@@ -8,6 +8,7 @@ const primary = 'min-h-11 rounded-lg bg-[#10264a] px-4 text-sm font-semibold tex
 function openDashboard(user) {
   if (user.dashboard === 'admin') window.location.replace('/admin')
   else if (user.dashboard === 'workspace') window.location.replace('/workspace')
+  else if (user.dashboard === 'tenant') window.location.replace('/tenant')
   else return false
   return true
 }

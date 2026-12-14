@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import api, { apiErrorMessage, signIn, signOut } from '../src/api'
+import UnitOccupancy from '../src/unit-occupancy'
 
 const control = 'mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3'
 const action = 'inline-flex min-h-11 items-center rounded-lg bg-[#10264a] px-4 text-sm font-semibold text-white hover:bg-[#204477] disabled:opacity-60'
@@ -29,9 +30,13 @@ function floorLabel(floor) {
   return floor < 0 ? `Basement ${-floor}` : `Floor ${floor}`
 }
 
-function UnitRows({ units, editDisabled, onEdit }) {
+function UnitRows({ units, editDisabled, onEdit, onOccupancy }) {
   function editButton(unit) {
     return <button type="button" aria-label={`Edit unit ${unit.door_number}${unit.block ? ' in ' + unit.block : ''}`} className="min-h-10 min-w-12 rounded-md px-2 text-xs font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50" disabled={editDisabled} onClick={() => onEdit(unit)}>Edit</button>
+  }
+
+  function occupancyButton(unit) {
+    return <button type="button" disabled={editDisabled} onClick={() => onOccupancy(unit)} aria-label={`Manage occupancy for unit ${unit.door_number}`} className={`min-h-9 rounded-md px-2 text-xs font-semibold disabled:opacity-60 ${unit.occupied ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>{unit.occupied ? 'Occupied' : 'Vacant'}</button>
   }
 
   return (
@@ -43,14 +48,15 @@ function UnitRows({ units, editDisabled, onEdit }) {
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600">{[unit.unit_type, floorLabel(unit.floor)].filter(Boolean).join(' · ')}</p>
             <p className="mt-0.5 text-xs font-semibold tabular-nums text-slate-800">KSh {money.format(unit.rent_amount ?? unit.monthly_rent)}<span className="font-normal text-slate-600"> / {rentIntervals[unit.rent_period] ?? 'month'}</span></p>
           </div>
-          {editButton(unit)}
+          <div className="flex flex-col items-end gap-1">{occupancyButton(unit)}{editButton(unit)}</div>
         </li>)}
       </ul>
       <table className="hidden w-full table-fixed text-left text-[13px] md:table">
         <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600"><tr>
-          <th scope="col" className="w-[31%] px-3 py-2 font-semibold">Door</th>
-          <th scope="col" className="w-[25%] px-3 py-2 font-semibold">Unit type</th>
+          <th scope="col" className="w-[23%] px-3 py-2 font-semibold">Door</th>
+          <th scope="col" className="w-[18%] px-3 py-2 font-semibold">Unit type</th>
           <th scope="col" className="px-3 py-2 font-semibold">Floor</th>
+          <th scope="col" className="w-26 px-2 py-2 font-semibold">Occupancy</th>
           <th scope="col" className="w-[22%] px-3 py-2 text-right font-semibold">Rent</th>
           <th scope="col" className="w-16"><span className="sr-only">Actions</span></th>
         </tr></thead>
@@ -59,6 +65,7 @@ function UnitRows({ units, editDisabled, onEdit }) {
             <th scope="row" className="wrap-anywhere px-3 py-1.5 font-semibold">{unit.door_number}{unit.label && <span className="block text-xs font-normal text-slate-600">{unit.label}</span>}</th>
             <td className="wrap-anywhere px-3 py-1.5 text-slate-700">{unit.unit_type || '—'}</td>
             <td className="px-3 py-1.5 text-slate-700">{floorLabel(unit.floor)}</td>
+            <td className="px-2">{occupancyButton(unit)}</td>
             <td className="px-3 py-1.5 text-right font-medium tabular-nums"><span className="whitespace-nowrap">KSh {money.format(unit.rent_amount ?? unit.monthly_rent)}</span><span className="whitespace-nowrap text-xs font-normal text-slate-600"> / {rentIntervals[unit.rent_period] ?? 'month'}</span></td>
             <td className="px-1 text-right">{editButton(unit)}</td>
           </tr>)}
@@ -251,6 +258,7 @@ function UnitDirectory({ plot }) {
   const [units, setUnits] = useState(null)
   const [blocks, setBlocks] = useState([])
   const [editing, setEditing] = useState(null)
+  const [occupancyUnit, setOccupancyUnit] = useState(null)
   const [unitType, setUnitType] = useState('')
   const [revision, setRevision] = useState(0)
   const [loadError, setLoadError] = useState('')
@@ -316,7 +324,7 @@ function UnitDirectory({ plot }) {
     setSaving(true)
     try {
       const { data } = editing.id ? await api.put(`${endpoint}/${editing.id}`, values) : await api.post(endpoint, values)
-      setUnits((current) => editing.id ? current.map((unit) => unit.id === data.id ? data : unit) : [...current, data])
+      setUnits((current) => editing.id ? current.map((unit) => unit.id === data.id ? { ...unit, ...data } : unit) : [...current, data])
       if (data.block !== blockFilter || (floorFilter !== 'all' && floorFilter !== String(data.floor))) selectBlock(data.block)
       setEditing(null)
       toast.success(editing.id ? `Unit ${data.door_number} updated.` : `Unit ${data.door_number} added.`)
@@ -349,7 +357,7 @@ function UnitDirectory({ plot }) {
       <datalist id="rental-unit-types">{unitTypes.map((type) => <option key={type} value={type} />)}</datalist>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-3.5 py-3 sm:px-5">
         <div className="flex flex-wrap items-center gap-2.5"><h2 id="unit-directory-title" className="text-base font-bold">Rental units</h2>{units && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{units.length} total</span>}</div>
-        {units && !creatingBlock && <button type="button" disabled={Boolean(editing) || bulk} className={secondary} onClick={() => { setBlockError(''); setCreatingBlock(true) }}>Add block</button>}
+        {units && !creatingBlock && <button type="button" disabled={Boolean(editing || occupancyUnit) || bulk} className={secondary} onClick={() => { setBlockError(''); setCreatingBlock(true) }}>Add block</button>}
       </div>
       {creatingBlock && <form onSubmit={createBlock} className="mx-3.5 mt-3 flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:mx-5">
         <label className="min-w-0 flex-1 text-sm font-semibold">Block name<input className={control} name="name" required maxLength={80} placeholder="Block A" /></label>
@@ -360,12 +368,12 @@ function UnitDirectory({ plot }) {
       <div className={units ? 'lg:grid lg:grid-cols-[11rem_minmax(0,1fr)]' : ''}>
         {units && <div role="group" aria-label="Select block" className="flex flex-wrap content-start gap-1.5 border-b border-slate-200 bg-slate-50/70 px-3.5 py-2.5 lg:grid lg:border-r lg:border-b-0 lg:px-3 lg:py-3">
           <p className="hidden px-2 pb-1 text-xs font-semibold text-slate-600 lg:block">Blocks</p>
-          {blockChoices.map((block) => <button key={block} type="button" aria-label={block || 'No block'} aria-pressed={blockFilter === block} disabled={Boolean(editing) || bulk || creatingBlock} onClick={() => selectBlock(block)} className="inline-flex min-h-10 min-w-0 items-center justify-between gap-2 rounded-lg border border-transparent px-2.5 text-left text-xs font-semibold hover:bg-white aria-pressed:border-emerald-200 aria-pressed:bg-emerald-50 aria-pressed:text-emerald-950 disabled:cursor-default"><span className="wrap-anywhere">{block || 'No block'}</span><span aria-hidden="true" className="rounded-full bg-white px-1.5 py-0.5 text-[11px] text-slate-600">{blockCounts.get(block) ?? 0}</span></button>)}
+          {blockChoices.map((block) => <button key={block} type="button" aria-label={block || 'No block'} aria-pressed={blockFilter === block} disabled={Boolean(editing || occupancyUnit) || bulk || creatingBlock} onClick={() => selectBlock(block)} className="inline-flex min-h-10 min-w-0 items-center justify-between gap-2 rounded-lg border border-transparent px-2.5 text-left text-xs font-semibold hover:bg-white aria-pressed:border-emerald-200 aria-pressed:bg-emerald-50 aria-pressed:text-emerald-950 disabled:cursor-default"><span className="wrap-anywhere">{block || 'No block'}</span><span aria-hidden="true" className="rounded-full bg-white px-1.5 py-0.5 text-[11px] text-slate-600">{blockCounts.get(block) ?? 0}</span></button>)}
         </div>}
         <div className="min-w-0 px-3.5 py-3 sm:px-5 sm:py-4">
       {units && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h3 className="wrap-anywhere text-sm font-bold">{blockFilter || 'Units without a block'}</h3>
-        {!editing && !bulk && !creatingBlock && <div className="flex flex-wrap gap-2"><button className={secondary} onClick={() => editUnit({ block: blockFilter })}>Add unit</button><button className="min-h-10 rounded-lg bg-[#10264a] px-3 text-xs font-semibold text-white hover:bg-[#204477]" onClick={() => setBulk(true)}>Bulk add units</button></div>}
+        {!editing && !occupancyUnit && !bulk && !creatingBlock && <div className="flex flex-wrap gap-2"><button className={secondary} onClick={() => editUnit({ block: blockFilter })}>Add unit</button><button className="min-h-10 rounded-lg bg-[#10264a] px-3 text-xs font-semibold text-white hover:bg-[#204477]" onClick={() => setBulk(true)}>Bulk add units</button></div>}
       </div>}
       {bulk && <BulkUnits endpoint={endpoint} block={blockFilter} onCancel={() => setBulk(false)} onSaved={(created, block) => {
         setBulk(false)
@@ -384,13 +392,14 @@ function UnitDirectory({ plot }) {
         {saveError && <p className="text-sm text-red-700 sm:col-span-2" role="alert">{saveError}</p>}
         <div className="flex gap-4 sm:col-span-2"><button className={action} disabled={saving}>{saving ? 'Saving…' : 'Save unit'}</button><button type="button" className="text-sm font-semibold" disabled={saving} onClick={() => setEditing(null)}>Cancel</button></div>
       </form>}
+      {occupancyUnit && <UnitOccupancy key={occupancyUnit.id} endpoint={endpoint} unit={occupancyUnit} onClose={() => setOccupancyUnit(null)} onChange={(occupied) => setUnits((current) => current.map((unit) => unit.id === occupancyUnit.id ? { ...unit, occupied } : unit))} />}
       {loadError ? <div className="mt-4 flex items-center gap-3"><p role="alert" className="text-red-700">{loadError}</p><button className={action} onClick={() => { setLoadError(''); setRevision((value) => value + 1) }}>Retry</button></div> : !units ? <p role="status" className="mt-4 text-sm">Loading units…</p> : blockUnits.length === 0 ? <p className="mt-4 text-sm text-slate-600">{blockFilter ? 'This block has no units yet.' : 'There are no units without a block.'}</p> : (
         <>
           <div className="my-2.5 flex flex-wrap items-center justify-between gap-2">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">Floor<select aria-label="Filter by floor" className="min-h-9 rounded-md border border-slate-200 bg-white px-2 text-xs text-[#10264a]" value={floorFilter} onChange={(event) => { setFloorFilter(event.target.value); setPage(1) }}><option value="all">All floors</option>{floors.map((floor) => <option key={String(floor)} value={String(floor)}>{floorLabel(floor)}</option>)}</select></label>
             <span className="text-xs tabular-nums text-slate-600">{filtered.length} {filtered.length === 1 ? 'unit' : 'units'}</span>
           </div>
-          {visibleUnits.length ? <UnitRows units={visibleUnits} editDisabled={Boolean(editing) || bulk || creatingBlock} onEdit={editUnit} /> : <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-600">No units match these filters.</p>}
+          {visibleUnits.length ? <UnitRows units={visibleUnits} editDisabled={Boolean(editing || occupancyUnit) || bulk || creatingBlock} onEdit={editUnit} onOccupancy={setOccupancyUnit} /> : <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-600">No units match these filters.</p>}
           {pages > 1 && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600"><span>Page {currentPage} of {pages}</span><div className="flex gap-1.5"><button className={secondary} disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</button><button className={secondary} disabled={currentPage >= pages} onClick={() => setPage(currentPage + 1)}>Next</button></div></div>}
         </>
       )}

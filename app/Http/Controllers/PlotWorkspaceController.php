@@ -85,7 +85,125 @@ class PlotWorkspaceController extends Controller
 
     public function units(Request $request, string $plot): JsonResponse
     {
-        return response()->json($this->assignedPlot($request, $plot)->units()->orderBy('door_number')->get());
+        return response()->json($this->assignedPlot($request, $plot)->units()
+            ->withExists('activeOccupancy as occupied')->orderBy('door_number')->get());
+    }
+
+    public function occupancyHistory(Request $request, string $plot, string $unit): JsonResponse
+    {
+        $rental = $this->assignedPlot($request, $plot)->units()->findOrFail($unit);
+
+        return response()->json($rental->occupancies()->latest('move_in')->latest('id')->get());
+    }
+
+    public function householdReport(Request $request, string $plot, string $unit, string $occupancy): JsonResponse
+    {
+        $stay = $this->assignedPlot($request, $plot)->units()->findOrFail($unit)->occupancies()->findOrFail($occupancy);
+
+        return response()->json($stay->householdReport())
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function recordHouseholdEntry(Request $request, string $plot, string $unit, string $occupancy): JsonResponse
+    {
+        $stay = $this->assignedPlot($request, $plot)->units()->findOrFail($unit)->occupancies()->findOrFail($occupancy);
+        $data = $request->validate([
+            'request_key' => ['required', 'uuid'],
+            'category' => ['required', Rule::in($stay->billingCategories())],
+            'kind' => ['required', Rule::in(['charge', 'payment'])],
+            'amount' => ['required', 'regex:/^\d{1,9}(?:\.\d{1,2})?$/D', 'numeric', 'gt:0'],
+            'entry_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$stay->move_in, 'before_or_equal:'.now('Africa/Nairobi')->toDateString()],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        [$whole, $fraction] = array_pad(explode('.', (string) $data['amount']), 2, '');
+        $fields = [
+            'category' => $data['category'],
+            'kind' => $data['kind'],
+            'amount_cents' => (int) $whole * 100 + (int) str_pad($fraction, 2, '0'),
+            'entry_date' => $data['entry_date'],
+            'note' => $data['note'] ?? null,
+        ];
+        $entry = $stay->householdEntries()->firstOrCreate(['request_key' => $data['request_key']], $fields);
+        abort_if($entry->only(array_keys($fields)) !== $fields, 409, 'This entry was already saved with different details.');
+
+        return response()->json($entry, $entry->wasRecentlyCreated ? 201 : 200);
+    }
+
+    public function moveIn(Request $request, string $plot, string $unit): JsonResponse
+    {
+        $record = $this->assignedPlot($request, $plot);
+        $data = $request->validate([
+            'tenant_name' => ['required', 'string', 'max:255'],
+            'phone' => ['required', 'string', 'max:40'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'move_in' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('Africa/Nairobi')->toDateString()],
+        ]);
+
+        try {
+            $occupancy = DB::transaction(function () use ($record, $unit, $data) {
+                $rental = $record->units()->lockForUpdate()->findOrFail($unit);
+                if ($rental->activeOccupancy()->exists()) {
+                    throw ValidationException::withMessages(['unit' => 'This unit already has an active tenant.']);
+                }
+                $lastMoveOut = $rental->occupancies()->max('move_out');
+                if ($lastMoveOut !== null && $data['move_in'] < $lastMoveOut) {
+                    throw ValidationException::withMessages(['move_in' => 'The move-in date cannot be before the previous tenant moved out.']);
+                }
+
+                return $rental->occupancies()->create($data + [
+                    'active_unit_id' => $rental->id,
+                    'rent_period' => $rental->rent_period,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['unit' => 'This unit already has an active tenant.']);
+        }
+
+        return response()->json($occupancy, 201);
+    }
+
+    public function issueTenantInvite(Request $request, string $plot, string $unit, string $occupancy): JsonResponse
+    {
+        $rental = $this->assignedPlot($request, $plot)->units()->findOrFail($unit);
+        $data = $request->validate(['email' => ['required', 'email', 'max:255']]);
+        $token = bin2hex(random_bytes(32));
+        $expires = now()->addDays(3);
+        $saved = $rental->occupancies()->whereKey($occupancy)->whereNull('move_out')->whereNull('tenant_user_id')
+            ->update(['email' => Str::lower($data['email']), 'invite_hash' => hash('sha256', $token), 'invite_expires_at' => $expires]);
+        abort_if($saved !== 1, 409, 'Only active, unclaimed tenancies can be invited.');
+
+        return response()->json(['token' => $token, 'expires_at' => $expires->toISOString()])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function revokeTenantInvite(Request $request, string $plot, string $unit, string $occupancy): Response
+    {
+        $stay = $this->assignedPlot($request, $plot)->units()->findOrFail($unit)->occupancies()->findOrFail($occupancy);
+        $stay->forceFill(['invite_hash' => null, 'invite_expires_at' => null])->save();
+
+        return response()->noContent();
+    }
+
+    public function moveOut(Request $request, string $plot, string $unit, string $occupancy): JsonResponse
+    {
+        $record = $this->assignedPlot($request, $plot);
+        $data = $request->validate([
+            'move_out' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now('Africa/Nairobi')->toDateString()],
+        ]);
+
+        $stay = DB::transaction(function () use ($record, $unit, $occupancy, $data) {
+            $rental = $record->units()->lockForUpdate()->findOrFail($unit);
+            $stay = $rental->activeOccupancy()->findOrFail($occupancy);
+            if ($data['move_out'] < $stay->move_in) {
+                throw ValidationException::withMessages(['move_out' => 'The move-out date cannot be before move-in.']);
+            }
+            $stay->forceFill($data + ['active_unit_id' => null, 'invite_hash' => null, 'invite_expires_at' => null])->save();
+
+            return $stay;
+        });
+
+        return response()->json($stay);
     }
 
     public function blocks(Request $request, string $plot): JsonResponse

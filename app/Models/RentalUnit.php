@@ -5,6 +5,9 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
 #[Fillable(['door_number', 'block', 'label', 'floor', 'rent_amount', 'rent_period', 'monthly_rent', 'unit_type'])]
@@ -15,6 +18,21 @@ class RentalUnit extends Model
     protected $attributes = ['rent_period' => 'monthly'];
 
     protected $appends = ['monthly_rent'];
+
+    public function plot(): BelongsTo
+    {
+        return $this->belongsTo(Plot::class);
+    }
+
+    public function occupancies(): HasMany
+    {
+        return $this->hasMany(UnitOccupancy::class);
+    }
+
+    public function activeOccupancy(): HasOne
+    {
+        return $this->hasOne(UnitOccupancy::class, 'active_unit_id');
+    }
 
     protected function casts(): array
     {
